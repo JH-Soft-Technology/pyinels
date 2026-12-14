@@ -8,7 +8,11 @@ from pyinels.const import DEFAULT_TIMEOUT, HEAT_LEVEL_ATTENUATION
 from pyinels.device.pyShutter import pyShutter
 from pyinels.device.pyTherm import pyTherm
 
-from pyinels.exception import ApiConnectionException, ApiException
+from pyinels.exception import (
+    ApiConnectionException,
+    ApiDataTypeException,
+    ApiException
+)
 from tests.const_test import (
     TEST_API_CLASS_NAMESPACE,
     TEST_API_NAMESPACE,
@@ -405,3 +409,145 @@ class ApiMissingVariableTest(TestCase):
                    side_effect=Fault(1, 'Server error')):
             with self.assertRaises(Fault):
                 self.api.fetch_all_devices()
+
+
+EXPORT_PUB_VALUES = {
+    "Temperature_obyvacka": 21.5,
+    "Humidity_kupelna1": 55.0,
+    "Temperature_exterior": -3.25,
+    "Alarm_armed": True,
+    "Counter_text": "42",
+    "Nothing": None,
+}
+
+
+class ApiReadValuesTest(TestCase):
+    """Reading of any published variables (export.pub)."""
+
+    def setUp(self):
+        """Fake server with devices and the export.pub variables."""
+        self.server = FakeServer({**RESILIENCE_VALUES, **EXPORT_PUB_VALUES})
+        self.patches = [
+            patch(f'{TEST_API_CLASS_NAMESPACE}.getRooms',
+                  return_value=['Room']),
+            patch(f'{TEST_API_CLASS_NAMESPACE}.{TEST_API_ROOM_DEVICES}',
+                  return_value=RAW_RESILIENCE_DEVICES),
+            patch(f'{TEST_API_CLASS_NAMESPACE}.{TEST_API_READ_DATA}',
+                  side_effect=self.server.read),
+        ]
+        for p in self.patches:
+            p.start()
+
+        self.api = Api(TEST_HOST, TEST_PORT, TEST_VERSION)
+
+    def tearDown(self):
+        """Stop the mocks."""
+        patch.stopall()
+
+    def test_read_values(self):
+        """Variables are read in one call."""
+        values = self.api.read_values(
+            ["Temperature_obyvacka", "Humidity_kupelna1"])
+
+        self.assertEqual(values, {"Temperature_obyvacka": 21.5,
+                                  "Humidity_kupelna1": 55.0})
+        self.assertEqual(self.server.calls,
+                         [["Temperature_obyvacka", "Humidity_kupelna1"]])
+
+    def test_read_values_conversion(self):
+        """REAL is float, BOOL is int, text numbers converted, None kept."""
+        values = self.api.read_values(list(EXPORT_PUB_VALUES))
+
+        self.assertIsInstance(values["Temperature_obyvacka"], float)
+        self.assertEqual(values["Temperature_exterior"], -3.25)
+        self.assertEqual(values["Alarm_armed"], 1)
+        self.assertIs(type(values["Alarm_armed"]), int)
+        self.assertEqual(values["Counter_text"], 42)
+        self.assertIn("Nothing", values)
+        self.assertIsNone(values["Nothing"])
+
+    def test_read_values_missing_variable(self):
+        """Not published variable is skipped, the others are read."""
+        with self.assertLogs('pyinels.api', level='WARNING') as logs:
+            values = self.api.read_values(
+                ["Temperature_obyvacka", "Unknown_var", "Humidity_kupelna1"])
+
+        self.assertEqual(values, {"Temperature_obyvacka": 21.5,
+                                  "Humidity_kupelna1": 55.0})
+        self.assertTrue(self.api.is_missing("Unknown_var"))
+        self.assertEqual(len([r for r in logs.output
+                              if 'Unknown_var' in r]), 1)
+
+        # missing variable is not asked again
+        self.server.calls.clear()
+        self.api.read_values(["Unknown_var", "Temperature_obyvacka"])
+        self.assertEqual(self.server.calls, [["Temperature_obyvacka"]])
+
+        # after reset it is tried again
+        self.server.values["Unknown_var"] = 1.5
+        self.api.reset_missing()
+        self.assertEqual(self.api.read_values(["Unknown_var"]),
+                         {"Unknown_var": 1.5})
+
+    def test_read_values_not_list(self):
+        """Ids has to be a list."""
+        with self.assertRaises(ApiDataTypeException):
+            self.api.read_values("Temperature_obyvacka")
+
+    def test_fetch_with_extra_ids_one_batch(self):
+        """Devices and extra variables are read in the same call."""
+        devices = {dev.id: dev for dev in self.api.getAllDevices()}
+        self.server.calls.clear()
+
+        data = self.api.fetch_all_devices(
+            extra_ids=["Temperature_obyvacka", "Humidity_kupelna1"])
+
+        self.assertEqual(len(self.server.calls), 1)
+        self.assertIn("SV_A", self.server.calls[0])
+        self.assertIn("Temperature_obyvacka", self.server.calls[0])
+        self.assertIn("Humidity_kupelna1", self.server.calls[0])
+
+        self.assertEqual(self.api.values, {"Temperature_obyvacka": 21.5,
+                                           "Humidity_kupelna1": 55.0})
+        self.assertEqual(data["Temperature_obyvacka"], 21.5)
+        self.assertEqual(devices["SV_A"].value, {"SV_A": "1"})
+
+    def test_fetch_with_missing_extra_id(self):
+        """Missing extra variable does not break the devices."""
+        devices = {dev.id: dev for dev in self.api.getAllDevices()}
+
+        with self.assertLogs('pyinels.api', level='WARNING'):
+            self.api.fetch_all_devices(
+                extra_ids=["Temperature_obyvacka", "Unknown_var"])
+
+        self.assertEqual(self.api.values, {"Temperature_obyvacka": 21.5})
+        self.assertTrue(self.api.is_missing("Unknown_var"))
+        self.assertEqual(devices["SV_B"].value, {"SV_B": "0"})
+
+        # next fetch is one call without the missing variable
+        self.server.calls.clear()
+        self.api.fetch_all_devices(
+            extra_ids=["Temperature_obyvacka", "Unknown_var"])
+        self.assertEqual(len(self.server.calls), 1)
+        self.assertNotIn("Unknown_var", self.server.calls[0])
+
+    def test_fetch_extra_ids_without_devices(self):
+        """Extra variables are read even when no devices are loaded."""
+        data = self.api.fetch_all_devices(extra_ids=["Humidity_kupelna1"])
+
+        self.assertEqual(self.server.calls, [["Humidity_kupelna1"]])
+        self.assertEqual(data, {"Humidity_kupelna1": 55.0})
+        self.assertEqual(self.api.values, {"Humidity_kupelna1": 55.0})
+
+    def test_fetch_without_extra_ids_unchanged(self):
+        """Without extra ids the fetch behaves as before."""
+        self.assertIsNone(self.api.fetch_all_devices())
+        self.assertEqual(self.server.calls, [])
+
+        self.api.getAllDevices()
+        self.server.calls.clear()
+        data = self.api.fetch_all_devices()
+
+        self.assertEqual(len(self.server.calls), 1)
+        self.assertNotIn("Temperature_obyvacka", data)
+        self.assertEqual(self.api.values, {})

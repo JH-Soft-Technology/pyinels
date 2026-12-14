@@ -65,6 +65,28 @@ class _TimeoutSafeTransport(xmlrpc.client.SafeTransport):
         return conn
 
 
+def convert_value(value):
+    """Convert the raw value of the variable.
+
+    REAL is returned as float, BOOL as int (0/1) like the device values,
+    numbers sent as text are converted, None stays None."""
+    if value is None or isinstance(value, float):
+        return value
+    if isinstance(value, (bool, int)):
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text)
+        except ValueError:
+            pass
+        try:
+            return float(text)
+        except ValueError:
+            return value
+    return value
+
+
 class Api:
     """Class of iNels BUS."""
 
@@ -78,6 +100,8 @@ class Api:
         self.__devices = None
         # variables which are not published by the Connection Server
         self.__missing_ids = set()
+        # converted values of the extra variables from the last fetch
+        self.__values = {}
 
     @property
     def timeout(self):
@@ -88,6 +112,13 @@ class Api:
     def missing_ids(self):
         """Variables skipped because the server does not publish them."""
         return frozenset(self.__missing_ids)
+
+    @property
+    def values(self):
+        """Converted values of the extra variables from the last fetch.
+
+        Variables not published by the server are not present."""
+        return dict(self.__values)
 
     def is_missing(self, var_id):
         """True when the variable is not published by the server."""
@@ -191,19 +222,38 @@ class Api:
 
         return devices
 
-    def fetch_all_devices(self):
-        """Fetch all devices data."""
-        if self.__devices is not None and len(self.__devices) > 0:
-            dev_ids = []
+    def fetch_all_devices(self, extra_ids=None):
+        """Fetch all devices data.
 
-            for dev in self.__devices:
-                # shutters has composed ids, and inels dont have any
-                # for them so we need to use up and down identifiers instead.
-                # Heat controls needs more variables (set point, levels)
-                dev_ids.extend(dev.value_ids)
+        Variables in extra_ids (e.g. not assigned to any room) are read
+        in the same call as the devices, their converted values are
+        available in the values property afterwards."""
+        has_devices = self.__devices is not None and len(self.__devices) > 0
 
-            data_values = self.__read_published(dev_ids)
+        if extra_ids:
+            if not isinstance(extra_ids, list):
+                raise ApiDataTypeException(
+                    'fetch_all_devices', f'{extra_ids} is not a list!')
+        elif not has_devices:
+            return None
 
+        dev_ids = []
+
+        for dev in self.__devices if has_devices else []:
+            # shutters has composed ids, and inels dont have any
+            # for them so we need to use up and down identifiers instead.
+            # Heat controls needs more variables (set point, levels)
+            dev_ids.extend(dev.value_ids)
+
+        data_values = self.__read_published(dev_ids + list(extra_ids or []))
+
+        if extra_ids is not None:
+            self.__values = {
+                var_id: convert_value(data_values[var_id])
+                for var_id in extra_ids if var_id in data_values
+            }
+
+        if has_devices:
             # rerender data on all devices
             for dev in self.__devices:
                 level_ids = dev.level_ids
@@ -224,10 +274,19 @@ class Api:
                 else:
                     dev.set_value({f'{dev.id}': f'{data_values[dev.id]}'})
 
-            # return list of ids and actual data states
-            return data_values
+        # return list of ids and actual data states
+        return data_values
 
-        return None
+    def read_values(self, var_ids):
+        """Read any published variables (e.g. from export.pub).
+
+        Returns the converted values, variables not published by the
+        server are skipped and remembered like the device variables."""
+        if not isinstance(var_ids, list):
+            raise ApiDataTypeException(
+                'read_values', f'{var_ids} is not a list!')
+        return {var_id: convert_value(value)
+                for var_id, value in self.__read_published(var_ids).items()}
 
     def read(self, device_ids):
         """Get the value from the proxy by device id."""

@@ -68,8 +68,33 @@ skipped, the device gets `None` value and is not available. Call
 `api.reset_missing()` to try the skipped variables again (for example after
 the export in IDM is fixed).
 
+Reading variables
+-----------------
+The Connection Server reads every variable published in `export.pub`, even
+the ones not assigned to any room in IDM (for example temperatures and
+humidities from the WSB3 wall controllers). Read them by their names:
+
+```python
+api.read_values(["Temperature_obyvacka", "Humidity_kupelna1"])
+# {'Temperature_obyvacka': 21.5, 'Humidity_kupelna1': 55.0}
+```
+
+`REAL` values are returned as `float`, `BOOL` as `int` (0/1), `None` stays
+`None`. Variables not published by the server are skipped like the device
+variables (see above), they are missing in the result.
+
+To read them together with the devices in one call, pass them to
+`fetch_all_devices()`; the converted values are in `api.values`:
+
+```python
+api.fetch_all_devices(extra_ids=["Temperature_obyvacka"])
+api.values  # {'Temperature_obyvacka': 21.5}
+```
+
 Changelog
 =========
+- **0.8.0** – reading of any published variables (`read_values()`,
+  `fetch_all_devices(extra_ids=...)`, `values`).
 - **0.7.1** – timeout of the calls to the Connection Server, a variable not
   published by the server does not break reading of the other devices.
 - **0.7.0** – heat control (`pyTherm`).
