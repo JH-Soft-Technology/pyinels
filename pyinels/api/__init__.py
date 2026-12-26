@@ -387,6 +387,9 @@ class Api:
                         .get(ATTR_TYPE)] = DEVICE_TYPE_DICT.get(
                             d_type, "unknown")
 
+                    if obj["type"] == ATTR_SHUTTER:
+                        obj["source_type"] = d_type
+
                     if d_type == "shutters_v2":
                         # Normalize before generating the ID and polling.
                         obj["up"] = obj.get("Fully_Up")

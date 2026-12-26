@@ -96,6 +96,11 @@ class ApiResource:
         return self.__json[INELS_BUS_ATTR_DICT.get(ATTR_UP)]
 
     @property
+    def source_type(self):
+        """Connection Server section for a discovered shutter."""
+        return self.__json.get("source_type")
+
+    @property
     def tilt_up(self):
         """Optional upward tilt trigger, excluded from polling."""
         return self.__json.get("tilt_up")
@@ -117,9 +122,11 @@ class ApiResource:
         _LOGGER.warning("Disabling shared shutter scene trigger")
 
     def inherit_shutter_triggers(self, other):
-        """Keep the original shutter metadata when both formats exist."""
+        """Prefer the v2 format while keeping the first name and room."""
         if (self.up, self.down) != (other.up, other.down):
             return
+        if other.source_type == "shutters_v2":
+            self.__json["source_type"] = other.source_type
         for key in ("tilt_up", "tilt_down", "scene"):
             incoming = getattr(other, key)
             if not incoming or key in self.__trigger_conflicts:

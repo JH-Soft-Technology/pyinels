@@ -94,8 +94,11 @@ api.values  # {'Temperature_obyvacka': 21.5}
 Shutters
 ========
 Both `shutters` and `shutters_v2` use the movement variables as the device ID.
-`getAllDevices()` merges matching entries across rooms. Conflicting optional
-triggers are disabled individually. Check `can_tilt_up`, `can_tilt_down` and
+`getAllDevices()` merges matching entries across rooms. The returned device
+keeps its first name and room. Its `source_type` is `shutters_v2` if any matching
+entry uses that format, otherwise `shutters`. Its `type` stays `shutter`.
+Conflicting optional triggers are disabled individually.
+Check `can_tilt_up`, `can_tilt_down` and
 `can_activate_scene` before calling `tilt_up()`, `tilt_down()` or
 `activate_scene()`. Each action sends one trigger. The controller handles
 timing and reset.

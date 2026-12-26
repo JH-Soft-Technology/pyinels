@@ -34,6 +34,14 @@ class ShutterDiscoveryTest(TestCase):
         self.api.read.assert_called_with(["U", "D"])
         return pyShutter(device)
 
+    def test_source_type_without_triggers(self):
+        for raw in (LEGACY, V2.split(" Tilt_Up")[0]):
+            self.api.getRoomDevicesRaw.return_value = raw
+            device, = self.api.getRoomDevices("Room")
+            self.assertEqual(device.source_type, raw.split(":")[0])
+            self.assertEqual(device.type, "shutter")
+            self.assertEqual(pyShutter(device).supported_features, BASE)
+
     def test_movement(self):
         for raw in (LEGACY, V2):
             with self.subTest(raw=raw):
@@ -94,6 +102,7 @@ class ShutterDiscoveryTest(TestCase):
                     self.api.getRoomDevicesRaw = Mock(side_effect=rooms.get)
                     device, = self.api.getAllDevices()
                     self.assertEqual(device.id, "U_D")
+                    self.assertEqual(device.source_type, "shutters_v2")
                     self.assertEqual(device.group, "Room")
                     expected = "Original" if first == legacy else "Blind"
                     self.assertEqual(device.title, expected)
