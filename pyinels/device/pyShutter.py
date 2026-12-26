@@ -13,11 +13,9 @@ from pyinels.const import (
     STATE_OPEN,
     SUPPORT_OPEN,
     SUPPORT_CLOSE,
-    SUPPORT_SET_POSITION,
     SUPPORT_STOP,
     SUPPORT_OPEN_TILT,
     SUPPORT_CLOSE_TILT,
-    SUPPORT_STOP_TILT,
     STATE_CLOSING,
     STATE_OPENING,
     STATE_CLOSED
@@ -63,14 +61,54 @@ class pyShutter(pyBase):
 
     @property
     def supported_features(self):
-        """Definition what the devices supports."""
-        return SUPPORT_OPEN \
-            | SUPPORT_CLOSE \
-            | SUPPORT_SET_POSITION \
-            | SUPPORT_STOP \
-            | SUPPORT_OPEN_TILT \
-            | SUPPORT_CLOSE_TILT \
-            | SUPPORT_STOP_TILT
+        """Advertise only commands configured for this shutter."""
+        features = SUPPORT_OPEN | SUPPORT_CLOSE | SUPPORT_STOP
+        if self.can_tilt_up:
+            features |= SUPPORT_OPEN_TILT
+        if self.can_tilt_down:
+            features |= SUPPORT_CLOSE_TILT
+        return features
+
+    @property
+    def can_tilt_up(self):
+        """Whether a separate upward tilt trigger is configured."""
+        return self._valid_trigger(self._device.tilt_up)
+
+    @property
+    def can_tilt_down(self):
+        """Whether a separate downward tilt trigger is configured."""
+        return self._valid_trigger(self._device.tilt_down)
+
+    def _valid_trigger(self, variable):
+        return bool(variable) and variable not in self._device.value_ids
+
+    @property
+    def can_activate_scene(self):
+        """Whether the shutter has a separate scene trigger."""
+        scene = self._device.scene
+        tilt_ids = (self._device.tilt_up, self._device.tilt_down)
+        return self._valid_trigger(scene) and scene not in tilt_ids
+
+    def activate_scene(self):
+        """Trigger the scene without changing cover state."""
+        if not self.can_activate_scene:
+            raise ValueError("Shutter scene not configured")
+        self._device.write_value({self._device.scene: ATTR_SWITCH_ON},
+                                 keep_value=True)
+
+    def tilt_up(self):
+        """Trigger one upward tilt step."""
+        self._tilt(self._device.tilt_up)
+
+    def tilt_down(self):
+        """Trigger one downward tilt step."""
+        self._tilt(self._device.tilt_down)
+
+    def _tilt(self, variable):
+        """The controller handles pulse timing. Preserve movement state."""
+        if not self._valid_trigger(variable):
+            raise ValueError("Tilt trigger not configured")
+        self._device.write_value({variable: ATTR_SWITCH_ON}, keep_value=True)
 
     @property
     def current_position(self) -> int:
@@ -93,6 +131,25 @@ class pyShutter(pyBase):
     def stop(self):
         """ Stop the shutter."""
         self.__call_service(DIRECTIONS_DICT.get(ATTR_STOP))
+
+    def stop_with_opposite(self):
+        """Stop controllers that treat an opposite command as a stop.
+
+        Never infer direction from a previous command. Do not cache the
+        opposite command as movement: the controller reports the result.
+        """
+        up, down = self._device.read_shutter_direction()
+        if up not in (0, 1, "0", "1") or down not in (0, 1, "0", "1"):
+            raise ValueError("Unknown shutter direction")
+        up, down = int(up), int(down)
+        if up and down:
+            raise ValueError("Both shutter directions are active")
+        if not up and not down:
+            self._device.set_value(self.__set_value(0, 0))
+            return
+        self._device.write_value(
+            self.__set_value(down=up, up=down), keep_value=True)
+        self._previous_state = self.__set_value(down=down, up=up)
 
     def __call_service(self, direction):
         """Internal call of the device write value."""

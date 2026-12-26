@@ -48,6 +48,7 @@ DEVICE_TYPE_DICT = {
     "on_off": "switch",
     "scenes": "scenes",
     "shutters": "shutter",
+    "shutters_v2": "shutter",
     "thermals": "thermals",
     "undefined": "undefined",
 }
@@ -132,4 +133,4 @@ DEFAULT_TIMEOUT = 10
 # XML-RPC fault code of the variable not published by the Connection Server
 FAULT_VARIABLE_NOT_PUBLISHED = 8002
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"

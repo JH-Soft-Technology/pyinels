@@ -91,8 +91,23 @@ api.fetch_all_devices(extra_ids=["Temperature_obyvacka"])
 api.values  # {'Temperature_obyvacka': 21.5}
 ```
 
+Shutters
+========
+Both `shutters` and `shutters_v2` use the movement variables as the device ID.
+`getAllDevices()` merges matching entries across rooms. Conflicting optional
+triggers are disabled individually. Check `can_tilt_up`, `can_tilt_down` and
+`can_activate_scene` before calling `tilt_up()`, `tilt_down()` or
+`activate_scene()`. Each action sends one trigger. The controller handles
+timing and reset.
+
+`stop()` clears both directions. Use `stop_with_opposite()` only on controllers
+where the direction bits track travel and the opposite command stops motion.
+Stale direction signals can cause unexpected movement.
+
 Changelog
 =========
+- **0.9.0** – support for shutters_v2, tilt steps, shutter scenes and
+  optional opposite-direction stopping.
 - **0.8.0** – reading of any published variables (`read_values()`,
   `fetch_all_devices(extra_ids=...)`, `values`).
 - **0.7.1** – timeout of the calls to the Connection Server, a variable not

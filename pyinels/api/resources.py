@@ -96,6 +96,45 @@ class ApiResource:
         return self.__json[INELS_BUS_ATTR_DICT.get(ATTR_UP)]
 
     @property
+    def tilt_up(self):
+        """Optional upward tilt trigger, excluded from polling."""
+        return self.__json.get("tilt_up")
+
+    @property
+    def tilt_down(self):
+        """Optional downward tilt trigger, excluded from polling."""
+        return self.__json.get("tilt_down")
+
+    @property
+    def scene(self):
+        """Optional shutter scene trigger, excluded from polling."""
+        return self.__json.get("scene")
+
+    def disable_scene(self):
+        """Do not offer a shared scene as an individual shutter command."""
+        self.__json["scene"] = None
+        self.__trigger_conflicts.add("scene")
+        _LOGGER.warning("Disabling shared shutter scene trigger")
+
+    def inherit_shutter_triggers(self, other):
+        """Keep the original shutter metadata when both formats exist."""
+        if (self.up, self.down) != (other.up, other.down):
+            return
+        for key in ("tilt_up", "tilt_down", "scene"):
+            incoming = getattr(other, key)
+            if not incoming or key in self.__trigger_conflicts:
+                continue
+            current = self.__json.get(key)
+            if current and current != incoming:
+                # A later duplicate must not restore an ambiguous trigger.
+                self.__trigger_conflicts.add(key)
+                self.__json[key] = None
+                _LOGGER.warning(
+                    "Conflicting shutter triggers: disabling %s", key)
+            else:
+                self.__json[key] = incoming
+
+    @property
     def group(self):
         """Group from where the object is loaded."""
         if INELS_BUS_ATTR_DICT.get(ATTR_GROUP) not in self.__json:
@@ -165,11 +204,21 @@ class ApiResource:
     def __init__(self, json, api):
         """Initializer of the Api resource."""
         self.__json = json
+        self.__trigger_conflicts = set()
         self.__api = api
         self.__value = None
         # heat control levels are not exported on every installation,
         # it is switched off when the first read of them fails
         self.__levels_exported = True
+
+    def read_shutter_direction(self):
+        """Read both direction bits together without changing cached state."""
+        if not self.up or not self.down or self.up == self.down:
+            raise ValueError("Invalid shutter movement variables")
+        values = self.__api.read([self.up, self.down])
+        if not isinstance(values, dict):
+            raise ValueError("Missing shutter movement data")
+        return values.get(self.up), values.get(self.down)
 
     def get_value(self):
         """Read the current value of the device."""
