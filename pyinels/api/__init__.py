@@ -202,22 +202,39 @@ class Api:
         """Get all devices from all rooms."""
         devices = []
 
+        scene_owners = {}
+        movement_ids = set()
         rooms = self.getRooms()
         # go trough all rooms
         for room in rooms:
             room_devices = self.getRoomDevices(room)
             # go trough all devices in room
             for room_dev in room_devices:
+                if room_dev.type == ATTR_SHUTTER:
+                    pair = (room_dev.up, room_dev.down)
+                    movement_ids.update(pair)
+                    movement_ids.update((room_dev.tilt_up, room_dev.tilt_down))
+                    if room_dev.scene:
+                        owners = scene_owners.setdefault(room_dev.scene, set())
+                        owners.add(pair)
                 is_in = False
                 # check when duplicate devices occured
                 for device in devices:
                     if device.id == room_dev.id:
+                        if device.type == room_dev.type == ATTR_SHUTTER:
+                            device.inherit_shutter_triggers(room_dev)
                         is_in = True
                         break
                 # not presented in the list, then append
                 if is_in is False:
                     devices.append(room_dev)
 
+        # A per-device button must not trigger another shutter or movement.
+        for dev in devices:
+            if dev.type == ATTR_SHUTTER and dev.scene:
+                if (dev.scene in movement_ids
+                        or len(scene_owners[dev.scene]) > 1):
+                    dev.disable_scene()
         self.set_devices(devices)
 
         return devices
@@ -369,6 +386,21 @@ class Api:
                     obj[INELS_BUS_ATTR_DICT
                         .get(ATTR_TYPE)] = DEVICE_TYPE_DICT.get(
                             d_type, "unknown")
+
+                    if obj["type"] == ATTR_SHUTTER:
+                        obj["source_type"] = d_type
+
+                    if d_type == "shutters_v2":
+                        # Normalize before generating the ID and polling.
+                        obj["up"] = obj.get("Fully_Up")
+                        obj["down"] = obj.get("Fully_Down")
+                        if (not obj["up"] or not obj["down"]
+                                or obj["up"] == obj["down"]):
+                            _LOGGER.warning("Skipping invalid shutters_v2")
+                            continue
+                        obj["tilt_up"] = obj.get("Tilt_Up")
+                        obj["tilt_down"] = obj.get("Tilt_Down")
+                        obj["scene"] = obj.get("Scene")
 
                     obj = self.__recognizeAndSetUniqueIdToDevice(obj)
 
